@@ -1,0 +1,64 @@
+name: Train and publish
+
+# Trains on the latest CarScope UA snapshot and deploys the site with the new model.
+# A model that does not beat the median baseline fails the run, and the old site stays.
+
+on:
+  schedule:
+    - cron: "40 9 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "web/**", "pyproject.toml", ".github/workflows/publish.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: pip install -e .
+      - run: carworth fetch
+      - name: Train
+        run: carworth train | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Build the site
+        working-directory: web
+        env:
+          CARWORTH_BASE: /${{ github.event.repository.name }}/
+        run: |
+          npm ci
+          MODEL_DIR=public/model npm test
+          npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
