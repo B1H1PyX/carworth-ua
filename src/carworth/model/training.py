@@ -200,7 +200,7 @@ def median_baseline(training: pd.DataFrame, test: pd.DataFrame) -> Array:
     keys = pd.MultiIndex.from_frame(test[["model_key", "year"]])
     guess = pd.Series(by_year.reindex(keys).to_numpy(), index=test.index)
     guess = guess.fillna(test["model_key"].map(by_model)).fillna(training["price_usd"].median())
-    return guess.to_numpy(dtype=float)
+    return np.asarray(guess, dtype=np.float64)
 
 
 def _margin(model: PriceModel, calibration: pd.DataFrame) -> float:

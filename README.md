@@ -1,6 +1,6 @@
 # CarWorth UA
 
-What is a used car in Ukraine really listed for? CarWorth learns from about 367,000 AUTO.RIA and
+What is a used car in Ukraine really listed for? CarWorth learns from about 371,000 AUTO.RIA and
 OLX ads and answers with a market price, a price range and the reasons behind them. Paste the ad's
 text and it also reads what the seller says about the car. It lists ads priced below the market too.
 
@@ -11,25 +11,25 @@ The interface is in Ukrainian and English.
 
 ## How good is it?
 
-Measured on 36,628 held-out cars (model trained on 16 December 2026):
+Measured on 37,063 held-out cars (model trained on 16 December 2026):
 
 | | CarWorth | Median of the same model and year |
 |---|---|---|
-| Median error | **11.5%** | 13.0% |
-| Estimates within 20% of the price | **73%** | 68% |
+| Median error | **11.2%** | 13.0% |
+| Estimates within 20% of the price | **74%** | 68% |
 | Prices inside the predicted range (target 80%) | **79.8%** | - |
 
 The exact numbers of the current model are on the site's accuracy page.
 
-**What the ad text adds.** The same 2,780 held-out cars with a description, median error:
+**What the ad text adds.** The same 6,672 held-out cars with a description, median error:
 
 | | Form fields only | Form and ad text |
 |---|---|---|
-| All cars | 12.6% | **11.7%** |
-| Cars under $5,000 | 21.0% | **17.7%** |
+| All cars | 16.6% | **14.1%** |
+| Cars under $5,000 | 24.0% | **19.5%** |
 
-In this run about 30,000 of the 367,000 ads had a description. The share grows as CarScope UA
-collects more of them.
+In this run about 66,000 of the 371,000 ads had a description, mostly OLX ones, which are harder to
+price. The share grows as CarScope UA collects more of them.
 
 **Photos were tried and left out.** Embeddings of the main photo from CLIP ViT-B/32 (6,002 cars) and
 MobileCLIP-S0 (8,850 cars) were fitted to what form and text could not explain. The change in median
