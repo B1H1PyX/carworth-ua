@@ -1,10 +1,13 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useI18n } from '../i18n'
-import { typicalCar, verdict, type CarInput, type Factor, type PriceModel } from '../model'
+import { typicalCar, verdict, type CarInput, type Factor, type PriceModel, type WordEffect } from '../model'
 import { PriceCurve } from './PriceCurve'
 
 const CARSCOPE = 'https://b1h1pyx.github.io/carscope-ua/'
 const FEW_ADS = 50
+// Weaker words are noise to a reader.
+const MIN_WORD_EFFECT = 0.015
+const MAX_WORDS = 10
 
 interface Props {
   model: PriceModel
@@ -15,24 +18,33 @@ interface Props {
 }
 
 export function EstimateView(props: Props) {
+  // The text stays in this component: it is not stored, sent or put into the link.
+  const [effects, setEffects] = useState<WordEffect[]>([])
   return (
     <>
       <div className="split">
-        <CarForm {...props} />
-        <Result {...props} />
+        <CarForm {...props} onEffects={setEffects} />
+        <Result {...props} effects={effects} />
       </div>
       <Curves model={props.model} car={props.car} />
     </>
   )
 }
 
-function CarForm({ model, car, asking, onCar, onAsking }: Props) {
+function CarForm({ model, car, asking, onCar, onAsking, onEffects }: Props & { onEffects: (effects: WordEffect[]) => void }) {
   const { t, label, region, place } = useI18n()
   const { meta } = model
+  const [description, setDescription] = useState('')
+  const describe = (value: string) => {
+    setDescription(value)
+    const { text, effects } = model.read(value)
+    onEffects(effects)
+    onCar({ ...car, text })
+  }
   const make = model.items.get(car.key)!.make
   const makes = useMemo(() => [...new Set(meta.catalogue.map((item) => item.make))].sort((a, b) => a.localeCompare(b)), [meta])
   const models = meta.catalogue.filter((item) => item.make === make)
-  const pick = (key: string) => onCar(typicalCar(model.items.get(key)!, meta))
+  const pick = (key: string) => onCar({ ...typicalCar(model.items.get(key)!, meta), text: car.text })
   const pickMake = (name: string) =>
     pick(meta.catalogue.filter((item) => item.make === name).reduce((a, b) => (b.ads > a.ads ? b : a)).key)
   const set = (change: Partial<CarInput>) => onCar({ ...car, ...change })
@@ -57,14 +69,23 @@ function CarForm({ model, car, asking, onCar, onAsking }: Props) {
           onValue={(fuel) => set({ fuel, ...(fuel === 'electric' ? { engine: null, gearbox: 'automatic' } : {}) })} />
         <NumberField key={car.key} label={t.engine} value={car.engine} min={0.1} max={10} step={0.1} disabled={car.fuel === 'electric'}
           onValue={(engine) => set({ engine })} onClear={() => set({ engine: null })} />
+        <NumberField label={t.power} value={car.power} min={20} max={1200}
+          onValue={(power) => set({ power: Math.round(power) })} onClear={() => set({ power: null })} />
         <Choice label={t.gearbox} value={car.gearbox} options={options('gearbox', meta.gearboxes)} onValue={(gearbox) => set({ gearbox })} />
         <Choice label={t.body} value={car.body} options={options('body', meta.bodies)} onValue={(body) => set({ body })} />
         <Choice label={t.region} value={car.region} options={meta.encoder.regions.map((name) => [name, region(name)])} onValue={(value) => set({ region: value })} />
-        <label><span>{t.asking}</span>
+        <label className="wide"><span>{t.description}</span>
+          <textarea rows={4} maxLength={10_000} value={description} placeholder={t.descriptionHint} onChange={(e) => describe(e.target.value)} />
+        </label>
+        {car.text && !description && (
+          <p className="wide small muted">{t.textFromAd} <button type="button" className="link inline" onClick={() => set({ text: null })}>{t.dropText}</button></p>
+        )}
+        <label className="wide"><span>{t.asking}</span>
           <input type="number" inputMode="numeric" min={0} step={100} placeholder={t.askingHint} value={asking} onChange={(e) => onAsking(e.target.value.slice(0, 8))} />
         </label>
       </div>
       <label className="check"><input type="checkbox" checked={car.damaged} onChange={(e) => set({ damaged: e.target.checked })} />{t.damaged}</label>
+      <label className="check"><input type="checkbox" checked={car.notRunning} onChange={(e) => set({ notRunning: e.target.checked })} />{t.notRunning}</label>
     </form>
   )
 }
@@ -118,7 +139,7 @@ function Choice({ label, value, options, onValue }: {
   )
 }
 
-function Result({ model, car, asking }: Props) {
+function Result({ model, car, asking, effects }: Props & { effects: WordEffect[] }) {
   const { t, usd, num, percent, place, label, region } = useI18n()
   const item = model.items.get(car.key)!
   const price = model.estimate(car)
@@ -131,8 +152,10 @@ function Result({ model, car, asking }: Props) {
     if (factor.typical === null) return ''
     if (factor.kind === 'km') return t.thousandKm(num(Number(factor.typical) / 1000))
     if (factor.kind === 'engine') return `${factor.typical} ${t.litres}`
+    if (factor.kind === 'power') return `${factor.typical} ${t.horsepower}`
+    if (factor.kind === 'text') return ''
     if (factor.kind === 'region') return `${region(String(factor.typical))} ${t.oblast}`
-    return factor.kind === 'damaged' ? '' : label(factor.kind, String(factor.typical))
+    return factor.kind === 'damaged' || factor.kind === 'notRunning' ? '' : label(factor.kind, String(factor.typical))
   }
   const scale = Math.max(0.1, ...factors.map((factor) => Math.abs(factor.share)))
   const query = new URLSearchParams({ make: item.make, model: car.key.split('|')[1] })
@@ -159,11 +182,29 @@ function Result({ model, car, asking }: Props) {
           </li>
         ))}
       </ul>
+      <Words effects={effects} />
       <p className="small muted">
         {t.basis(num(item.ads), place(`${item.make} ${item.model}`))}. {item.ads < FEW_ADS && t.fewAds}{' '}
         <a href={`${CARSCOPE}?${query}`} target="_blank" rel="noopener noreferrer">{t.seeAds}</a>
       </p>
     </section>
+  )
+}
+
+function Words({ effects }: { effects: WordEffect[] }) {
+  const { t, percent } = useI18n()
+  const strong = effects.filter((effect) => Math.abs(effect.share) >= MIN_WORD_EFFECT).slice(0, MAX_WORDS)
+  if (effects.length === 0) return null
+  return (
+    <div className="words">
+      <h3>{t.wordsTitle}</h3>
+      <p className="muted small">{strong.length ? t.wordsNote : t.wordsNone}</p>
+      <ul>
+        {strong.map(({ word, share }) => (
+          <li key={word} className={share > 0 ? 'is-up' : 'is-down'}>{word} <b>{share > 0 ? '+' : '-'}{percent(Math.abs(share), 1)}</b></li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

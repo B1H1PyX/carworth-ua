@@ -13,6 +13,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from carworth.model.encoder import FEATURES, Encoder, fit_transform
+from carworth.model.text import TextModel
 
 logger = logging.getLogger(__name__)
 Array = npt.NDArray[np.float64]
@@ -21,6 +22,12 @@ Array = npt.NDArray[np.float64]
 QUANTILES = {"low": 0.1, "mid": 0.5, "high": 0.9}
 COVERAGE = 0.8
 ROUNDS = 400
+TEXT_FOLDS = 5
+# Below this many described ads the comparison is noise.
+MIN_TEXT_ADS = 300
+CHEAP_USD = 5_000
+# Form fields plus the two numbers a description becomes.
+COLUMNS = (*FEATURES, "text_score", "text_words")
 DEAL_FOLDS = 5
 _PARAMS: dict[str, Any] = {
     "learning_rate": 0.12,
@@ -39,15 +46,14 @@ _PARAMS: dict[str, Any] = {
 @dataclass(frozen=True, slots=True)
 class PriceModel:
     encoder: Encoder
+    text: TextModel
     boosters: dict[str, Any]
     # Widens (or narrows) the range so it holds the promised share of real prices.
     margin: float = 0.0
 
     def predict(self, cars: pd.DataFrame) -> dict[str, Array]:
-        return self._range(self.encoder.transform(cars))
-
-    def _range(self, features: pd.DataFrame) -> dict[str, Array]:
-        matrix = features.to_numpy()
+        words = cars["words"].tolist()
+        matrix = _columns(self.encoder.transform(cars), self.text.scores(words), words)
         raw = np.sort(np.stack([self.boosters[name].predict(matrix) for name in QUANTILES]), axis=0)
         return {
             "low": np.exp(np.minimum(raw[0] - self.margin, raw[1])),
@@ -59,13 +65,47 @@ class PriceModel:
 def train(cars: pd.DataFrame, *, rounds: int = ROUNDS, margin: float = 0.0) -> PriceModel:
     encoder, features = fit_transform(cars)
     target = np.log(cars["price_usd"].to_numpy(dtype=float))
-    boosters = {}
-    for name, alpha in QUANTILES.items():
-        dataset = lgb.Dataset(features.to_numpy(), target, feature_name=list(FEATURES))
-        boosters[name] = lgb.train(
-            _PARAMS | {"objective": "quantile", "alpha": alpha}, dataset, rounds
+    words = cars["words"].tolist()
+    text, scores = _fit_text(cars, features.to_numpy(), target, rounds)
+    matrix = _columns(features, scores, words)
+    boosters = {name: _boost(matrix, target, alpha, rounds) for name, alpha in QUANTILES.items()}
+    return PriceModel(encoder, text, boosters, margin)
+
+
+def _boost(matrix: Array, target: Array, alpha: float, rounds: int) -> Any:
+    return lgb.train(
+        _PARAMS | {"objective": "quantile", "alpha": alpha}, lgb.Dataset(matrix, target), rounds
+    )
+
+
+def _fit_text(
+    cars: pd.DataFrame, features: Array, target: Array, rounds: int
+) -> tuple[TextModel, Array]:
+    """Text model for prediction, plus training scores that did not see the car's own price.
+
+    The words explain what is left after the form fields, so first every car gets a price from
+    trees trained without it.
+    """
+    fold = ((cars["identity"] // 100) % TEXT_FOLDS).to_numpy()
+    words = cars["words"]
+    residuals = np.zeros(len(cars))
+    for number in range(TEXT_FOLDS):
+        inside = fold == number
+        booster = _boost(features[~inside], target[~inside], 0.5, rounds)
+        residuals[inside] = target[inside] - booster.predict(features[inside])
+    scores = np.zeros(len(cars))
+    for number in range(TEXT_FOLDS):
+        inside = fold == number
+        scores[inside] = TextModel.fit(words[~inside].tolist(), residuals[~inside]).scores(
+            words[inside].tolist()
         )
-    return PriceModel(encoder, boosters, margin)
+    return TextModel.fit(words.tolist(), residuals), scores
+
+
+def _columns(features: pd.DataFrame, scores: Array, words: list[bytes]) -> Array:
+    """No description at all is marked by -1 words, which differs from a neutral one."""
+    counts = np.array([len(item) // 2 or -1 for item in words], dtype=float)
+    return np.column_stack([features.to_numpy(), scores, counts])
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +120,7 @@ def evaluate(cars: pd.DataFrame, *, rounds: int = ROUNDS) -> Evaluation:
     training, calibration, test = cars[bucket < 8], cars[bucket == 8], cars[bucket == 9]
     model = train(training, rounds=rounds)
     margin = _margin(model, calibration)
-    calibrated = PriceModel(model.encoder, model.boosters, margin)
+    calibrated = PriceModel(model.encoder, model.text, model.boosters, margin)
     predicted = calibrated.predict(test)
     actual = test["price_usd"].to_numpy(dtype=float)
     inside = (actual >= predicted["low"]) & (actual <= predicted["high"])
@@ -92,9 +132,38 @@ def evaluate(cars: pd.DataFrame, *, rounds: int = ROUNDS) -> Evaluation:
         "range_coverage": round(float(inside.mean()), 4),
         "range_target": COVERAGE,
         "by_price": _by_price(actual, predicted["mid"]),
+        "text": _text_effect(training, test, predicted["mid"], rounds),
     }
     logger.info("evaluation: %s", metrics)
     return Evaluation(margin, metrics)
+
+
+def _text_effect(
+    training: pd.DataFrame, test: pd.DataFrame, full: Array, rounds: int
+) -> dict[str, Any] | None:
+    """What descriptions are worth: the same held-out ads, priced by models with and without them.
+
+    The second model is trained without any text. Blanking the text of the full model instead
+    would make it look worse than a model that never relied on descriptions.
+    """
+    described = (test["words"].map(len) > 0).to_numpy()
+    if described.sum() < MIN_TEXT_ADS:
+        return None
+    ads = test[described]
+    form = train(_without_text(training), rounds=rounds).predict(_without_text(ads))["mid"]
+    actual = ads["price_usd"].to_numpy(dtype=float)
+    cheap = actual < CHEAP_USD
+    return {
+        "cars": len(ads),
+        "form": errors(actual, form),
+        "full": errors(actual, full[described]),
+        "cheap_form": errors(actual[cheap], form[cheap]),
+        "cheap_full": errors(actual[cheap], full[described][cheap]),
+    }
+
+
+def _without_text(cars: pd.DataFrame) -> pd.DataFrame:
+    return cars.assign(words=[b""] * len(cars))
 
 
 def out_of_fold(

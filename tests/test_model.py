@@ -32,6 +32,8 @@ def car_of(ad: pd.Series) -> Car:  # type: ignore[type-arg]
         ad["body"] if known(ad["body"]) else None,
         ad["region"],
         bool(ad["damaged"]),
+        bool(ad["not_running"]),
+        int(ad["power_hp"]) if known(ad["power_hp"]) else None,
     )
 
 
@@ -58,7 +60,15 @@ def test_training_levels_do_not_contain_the_cars_own_price(cars: pd.DataFrame) -
 
 def test_compact_trees_repeat_lightgbm(cars: pd.DataFrame) -> None:
     model = training.train(cars, rounds=ROUNDS)
-    features = model.encoder.transform(cars.head(100)).to_numpy()
+    sample = cars.head(100)
+    words = sample["words"].tolist()
+    features = np.column_stack(
+        [
+            model.encoder.transform(sample),
+            model.text.scores(words),
+            [len(item) // 2 or -1 for item in words],
+        ]
+    )
     forest = Forest.from_boosters(model.boosters)
     restored = Forest.from_bytes(forest.to_bytes(), len(forest.right), forest.roots)
     for name, booster in model.boosters.items():

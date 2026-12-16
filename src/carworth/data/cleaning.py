@@ -9,6 +9,7 @@ import pandas as pd
 PRICE_RANGE = (500, 250_000)
 YEAR_RANGE = (1985, 2027)
 MAX_MILEAGE_KM = 700_000
+POWER_RANGE = (20, 1_200)
 # Parts, leases, first instalments and wrecks: the number in these ads is not a car price.
 NOT_A_CAR_PRICE = (
     r"запчаст|розбор|разбор|не ?розмитн|не ?растамож|перший внесок|первый взнос|під виплат"
@@ -29,6 +30,9 @@ def clean(ads: pd.DataFrame) -> pd.DataFrame:
     cars["damaged"] = cars["accident"].fillna(0).astype(int)
     # Sources mix 1.97 and 2.0 for the same engine, and owners know only the rounded size.
     cars["engine_l"] = cars["engine_l"].round(1)
+    cars["not_running"] = (cars["drivable"] == 0).astype(int)
+    cars["power_hp"] = cars["power_hp"].where(cars["power_hp"].between(*POWER_RANGE))
+    cars["words"] = cars["words"].map(lambda words: words if isinstance(words, bytes) else b"")
     cars["model_key"] = cars["make_slug"] + "|" + cars["model_slug"]
     cars["generation_key"] = cars["model_key"] + "|" + (cars["year"] // 4).astype(str)
     cars["identity"] = _identity(cars)

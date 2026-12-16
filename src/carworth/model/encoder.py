@@ -1,4 +1,4 @@
-"""Turns a car into the numbers the trees see.
+"""Turns the form fields of a car into the numbers the trees see.
 
 Make and model (thousands of values) become price levels: how much dearer or cheaper than
 the average car of the same year this make, model and generation is, in log price. Rare
@@ -18,7 +18,7 @@ from carworth.domain.car import BODIES, FUELS, GEARBOXES, Car, code, generation_
 
 FEATURES = (
     "year", "mileage_km", "engine_l", "damaged", "olx", "fuel", "gearbox", "body", "region",
-    "make_level", "model_level", "generation_level",
+    "make_level", "model_level", "generation_level", "not_running", "power_hp",
 )  # fmt: skip
 # How many average ads a group must outweigh before its own level dominates.
 SMOOTHING = {"make": 20.0, "model": 8.0, "generation": 6.0}
@@ -67,6 +67,8 @@ class Encoder:
                 "make_level": make,
                 "model_level": model,
                 "generation_level": generation,
+                "not_running": cars["not_running"].astype(float),
+                "power_hp": cars["power_hp"].astype(float).fillna(-1.0),
             },
             index=cars.index,
         )[list(FEATURES)]
@@ -89,6 +91,8 @@ class Encoder:
             make,
             model,
             generation,
+            float(car.not_running),
+            -1.0 if car.power_hp is None else float(car.power_hp),
         ]
 
     def to_dict(self) -> dict[str, Any]:

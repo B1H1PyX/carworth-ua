@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import struct
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import pandas as pd
 
-from carworth.domain.car import Car
+from carworth.domain.car import Car, Text
 from carworth.model.artifact import MIN_ADS, Estimate
 
 MAX_DEALS = 1_500
@@ -18,7 +19,10 @@ MAX_DISCOUNT = 0.4
 
 
 def find_deals(
-    cars: pd.DataFrame, expected: pd.DataFrame, estimate: Callable[[Car], Estimate]
+    cars: pd.DataFrame,
+    expected: pd.DataFrame,
+    estimate: Callable[[Car], Estimate],
+    read: Callable[[Sequence[int]], Text | None],
 ) -> list[dict[str, Any]]:
     """Best discounts first.
 
@@ -35,19 +39,22 @@ def find_deals(
         & (ads["price_usd"] >= MIN_PRICE)
         & (ads["discount"] <= MAX_DISCOUNT)
         & (ads["damaged"] == 0)
+        & (ads["not_running"] == 0)
     ]
     chosen = chosen.sort_values("discount", ascending=False).drop_duplicates("identity")
     deals: list[dict[str, Any]] = []
     for ad in chosen.to_dict("records"):
-        published = estimate(_car(ad))
+        words = ad["words"]
+        text = read(struct.unpack(f"<{len(words) // 2}H", words))
+        published = estimate(_car(ad, text))
         if published.mid * (1 - MAX_DISCOUNT) <= ad["price_usd"] < published.low:
-            deals.append(_row(ad, published))
+            deals.append(_row(ad, published, text))
             if len(deals) == MAX_DEALS:
                 break
     return sorted(deals, key=lambda deal: float(deal["price"]) / float(deal["mid"]))
 
 
-def _car(ad: dict[Any, Any]) -> Car:
+def _car(ad: dict[Any, Any], text: Text | None) -> Car:
     return Car(
         make_slug=str(ad["make_slug"]),
         model_slug=str(ad["model_slug"]),
@@ -58,10 +65,12 @@ def _car(ad: dict[Any, Any]) -> Car:
         gearbox=_text(ad["gearbox"]),
         body=_text(ad["body"]),
         region=_text(ad["region"]),
+        power_hp=None if pd.isna(ad["power_hp"]) else int(ad["power_hp"]),
+        text=text,
     )
 
 
-def _row(ad: dict[Any, Any], published: Estimate) -> dict[str, Any]:
+def _row(ad: dict[Any, Any], published: Estimate, text: Text | None) -> dict[str, Any]:
     return {
         "url": str(ad["url"]),
         "photo": _text(ad["photo_url"]),
@@ -73,6 +82,8 @@ def _row(ad: dict[Any, Any], published: Estimate) -> dict[str, Any]:
         "km": int(ad["mileage_km"]),
         "fuel": _text(ad["fuel"]),
         "engine": _number(ad["engine_l"]),
+        "power": None if pd.isna(ad["power_hp"]) else int(ad["power_hp"]),
+        "text": list(text) if text else None,
         "gearbox": _text(ad["gearbox"]),
         "body": _text(ad["body"]),
         "city": _text(ad["city"]),

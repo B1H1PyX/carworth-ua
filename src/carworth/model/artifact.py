@@ -1,21 +1,24 @@
-"""The published model: ``model.json`` (tables, catalogue, metrics) and ``trees.bin``."""
+"""The published model: ``model.json`` (tables, catalogue, metrics), ``trees.bin``, ``text.bin``."""
 
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from carworth import __version__
-from carworth.domain.car import BODIES, FUELS, GEARBOXES, Car
-from carworth.model.encoder import FEATURES, Encoder
-from carworth.model.training import PriceModel
+from carworth.domain.car import BODIES, FUELS, GEARBOXES, Car, Text
+from carworth.domain.words import word_codes
+from carworth.model.encoder import Encoder
+from carworth.model.text import TextModel
+from carworth.model.training import COLUMNS, PriceModel
 from carworth.model.trees import Forest
 
 # Models with fewer ads are not offered in the form: there is too little to learn from.
@@ -37,9 +40,10 @@ class UnknownModelError(LookupError):
 class Predictor:
     """Prices one car from the published files, with the same arithmetic as the browser."""
 
-    def __init__(self, meta: Mapping[str, Any], forest: Forest) -> None:
+    def __init__(self, meta: Mapping[str, Any], forest: Forest, text: TextModel) -> None:
         self.meta = meta
         self._forest = forest
+        self._text = text
         self._encoder = Encoder.from_dict(meta["encoder"])
         self._ads = {item["key"]: int(item["ads"]) for item in meta["catalogue"]}
 
@@ -47,12 +51,24 @@ class Predictor:
     def load(cls, directory: Path) -> Predictor:
         meta = json.loads((directory / "model.json").read_text("utf-8"))
         data = (directory / "trees.bin").read_bytes()
-        return cls(meta, Forest.from_bytes(data, meta["trees"]["nodes"], meta["trees"]["roots"]))
+        weights = np.frombuffer((directory / "text.bin").read_bytes(), np.int8)
+        return cls(
+            meta,
+            Forest.from_bytes(data, meta["trees"]["nodes"], meta["trees"]["roots"]),
+            TextModel(weights, float(meta["text_scale"])),
+        )
+
+    def read(self, description: str | None) -> Text | None:
+        return self.read_codes(word_codes(description))
+
+    def read_codes(self, codes: Sequence[int]) -> Text | None:
+        return Text(self._text.score(codes), len(codes)) if codes else None
 
     def estimate(self, car: Car) -> Estimate:
         if car.model_key not in self._ads:
             raise UnknownModelError(car.model_key)
-        row = self._encoder.row(car)
+        text = car.text or Text(0.0, -1)
+        row = [*self._encoder.row(car), text.score, float(text.words)]
         low, mid, high = sorted(self._forest.predict(name, row) for name in ("low", "mid", "high"))
         margin = float(self.meta["margin"])
         return Estimate(
@@ -81,11 +97,12 @@ def write(
         "version": __version__,
         "trained_at": trained_at.isoformat(timespec="seconds"),
         "cars": len(cars),
-        "features": list(FEATURES),
+        "features": list(COLUMNS),
         "fuels": list(FUELS),
         "gearboxes": list(GEARBOXES),
         "bodies": list(BODIES),
         "margin": round(model.margin, 6),
+        "text_scale": model.text.scale,
         "metrics": dict(metrics),
         "encoder": model.encoder.to_dict(),
         "mileage_by_year": {
@@ -96,8 +113,9 @@ def write(
     }
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "trees.bin").write_bytes(forest.to_bytes())
+    (directory / "text.bin").write_bytes(model.text.weights.tobytes())
     write_json(directory / "model.json", meta)
-    return Predictor(meta, forest)
+    return Predictor(meta, forest, model.text)
 
 
 def catalogue(cars: pd.DataFrame) -> list[dict[str, Any]]:
@@ -116,6 +134,7 @@ def catalogue(cars: pd.DataFrame) -> list[dict[str, Any]]:
                 "years": [int(group["year"].quantile(q)) for q in (0.01, 0.5, 0.99)],
                 "fuel": _mode(group["fuel"]),
                 "engine": _mode(group["engine_l"]),
+                "power": _mode(group["power_hp"]),
                 "gearbox": _mode(group["gearbox"]),
                 "body": _mode(group["body"]),
                 "region": _mode(group["region"]),

@@ -19,8 +19,10 @@ SNAPSHOT_URL = "https://github.com/B1H1PyX/carscope-ua/releases/download/databas
 ACTIVE_DAYS = 4
 _QUERY = """
 SELECT source, url, title, make, model, make_slug, model_slug, year, price_usd, mileage_km,
-       fuel, engine_l, gearbox, body, city, region, accident, photo_url
+       fuel, engine_l, gearbox, body, city, region, accident, photo_url,
+       d.power_hp, d.drivable, d.words
 FROM listings
+LEFT JOIN listing_details AS d ON d.listing_id = listings.id
 WHERE price_usd IS NOT NULL AND year IS NOT NULL AND mileage_km IS NOT NULL
   AND last_seen_at >= datetime((SELECT max(last_seen_at) FROM listings), ?)
 ORDER BY id

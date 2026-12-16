@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 FUELS = ("petrol", "diesel", "gas_petrol", "hybrid", "electric", "other")
 GEARBOXES = ("manual", "automatic")
@@ -11,6 +12,13 @@ BODIES = (
     "other",
 )  # fmt: skip
 MISSING = -1.0
+
+
+class Text(NamedTuple):
+    """A description after the text model: its effect on log price and its word count."""
+
+    score: float
+    words: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +33,9 @@ class Car:
     body: str | None = None
     region: str | None = None
     damaged: bool = False
+    not_running: bool = False
+    power_hp: int | None = None
+    text: Text | None = None
 
     @property
     def model_key(self) -> str:

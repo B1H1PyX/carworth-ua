@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from carworth import __version__
-from carworth.data.cleaning import MAX_MILEAGE_KM, YEAR_RANGE
+from carworth.data.cleaning import MAX_MILEAGE_KM, POWER_RANGE, YEAR_RANGE
 from carworth.domain.car import Car
 from carworth.model.artifact import Predictor, UnknownModelError
 
@@ -32,6 +32,9 @@ class CarIn(BaseModel):
     ) = None  # fmt: skip
     region: str | None = Field(default=None, max_length=48)
     damaged: bool = False
+    not_running: bool = False
+    power_hp: int | None = Field(default=None, ge=POWER_RANGE[0], le=POWER_RANGE[1])
+    description: str | None = Field(default=None, max_length=10_000)
 
 
 class EstimateOut(BaseModel):
@@ -69,7 +72,8 @@ def create_app(predictor: Predictor) -> FastAPI:
     @app.post("/api/estimate", response_model=EstimateOut)
     def estimate(car: CarIn, model: CurrentPredictor) -> EstimateOut:
         try:
-            result = model.estimate(Car(**car.model_dump()))
+            text = model.read(car.description)
+            result = model.estimate(Car(**car.model_dump(exclude={"description"}), text=text))
         except UnknownModelError as exc:
             raise HTTPException(404, f"No such model: {exc}") from exc
         return EstimateOut(

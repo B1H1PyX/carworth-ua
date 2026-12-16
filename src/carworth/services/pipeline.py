@@ -14,6 +14,15 @@ from carworth.model import artifact
 from carworth.model.training import ROUNDS, evaluate, out_of_fold, train
 from carworth.services.deals import find_deals
 
+# Cover what the two implementations could read differently: markup, case, negation, digits.
+DESCRIPTIONS = (
+    None,
+    "Гарний стан, не битий, не фарбований. Торг біля капота",
+    "Потребує ремонту двигуна!<br />Гниль порогів, масложор",
+    "Авто в отличном состоянии, без вложений, 1 хозяин, тел. 067 000 00 00",
+    "Комп'ютерна діагностика, ПОВНА комплектація &amp; шкіряний салон. Full LED",
+)
+
 
 class QualityError(RuntimeError):
     """The new model is not good enough to replace the published one."""
@@ -30,7 +39,10 @@ def run(
     model = train(cars, rounds=rounds, margin=evaluation.margin)
     predictor = artifact.write(out, model, cars, evaluation.metrics, datetime.now(UTC))
     deals = find_deals(
-        cars, out_of_fold(cars, evaluation.margin, rounds=rounds), predictor.estimate
+        cars,
+        out_of_fold(cars, evaluation.margin, rounds=rounds),
+        predictor.estimate,
+        predictor.read_codes,
     )
     artifact.write_json(out / "deals.json", deals)
     artifact.write_json(out / "golden.json", golden(predictor))
@@ -64,7 +76,12 @@ def golden(predictor: artifact.Predictor, cars: int = 200) -> list[dict[str, Any
             "body": item["body"],
             "region": item["region"] if number % 4 else None,
             "damaged": number % 11 == 0,
+            "not_running": number % 29 == 0,
+            "power_hp": item["power"],
         }
-        answer = predictor.estimate(Car(**car))
-        cases.append({"car": car, "price": [answer.low, answer.mid, answer.high]})
+        description = DESCRIPTIONS[number % len(DESCRIPTIONS)]
+        answer = predictor.estimate(Car(**car, text=predictor.read(description)))
+        cases.append(
+            {"car": car, "description": description, "price": [answer.low, answer.mid, answer.high]}
+        )
     return cases

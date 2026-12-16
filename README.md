@@ -1,8 +1,8 @@
 # CarWorth UA
 
 What is a used car in Ukraine really listed for? CarWorth learns from about 367,000 AUTO.RIA and
-OLX ads and answers with a market price, a price range and the reasons behind them. It also lists
-ads priced below the market.
+OLX ads and answers with a market price, a price range and the reasons behind them. Paste the ad's
+text and it also reads what the seller says about the car. It lists ads priced below the market too.
 
 The model runs entirely in the browser, so the site is static and car details never leave the page.
 The interface is in Ukrainian and English.
@@ -17,14 +17,30 @@ Measured on 36,628 held-out cars (model trained on 16 December 2026):
 |---|---|---|
 | Median error | **11.5%** | 13.0% |
 | Estimates within 20% of the price | **73%** | 68% |
-| Prices inside the predicted range (target 80%) | **79.7%** | - |
+| Prices inside the predicted range (target 80%) | **79.8%** | - |
 
 The exact numbers of the current model are on the site's accuracy page.
+
+**What the ad text adds.** The same 2,780 held-out cars with a description, median error:
+
+| | Form fields only | Form and ad text |
+|---|---|---|
+| All cars | 12.6% | **11.7%** |
+| Cars under $5,000 | 21.0% | **17.7%** |
+
+In this run about 30,000 of the 367,000 ads had a description. The share grows as CarScope UA
+collects more of them.
+
+**Photos were tried and left out.** Embeddings of the main photo from CLIP ViT-B/32 (6,002 cars) and
+MobileCLIP-S0 (8,850 cars) were fitted to what form and text could not explain. The change in median
+error had a 95% interval of -0.4 to +0.2 and -0.2 to +0.3 percentage points, so it could not be
+told from zero.
 
 Known limits:
 
 - It predicts **asking** prices, not sale prices.
-- It cannot see condition, trim or photos. That is why the error on cars under $5,000 is about 19%.
+- It knows the condition only from the seller's words. The error on cars under $5,000 is still about
+  18%.
 - An ad below the range is a reason to look closer, not proof of a bargain.
 
 ## How it works
@@ -35,7 +51,7 @@ flowchart LR
   B --> C[Encode features]
   C --> D[3 LightGBM quantile models]
   D --> E{Beats the baseline?}
-  E -- yes --> F[model.json + trees.bin]
+  E -- yes --> F[model.json + trees.bin + text.bin]
   E -- no --> G[Run fails, old site stays]
   F --> H[Browser]
   F --> I[FastAPI]
@@ -48,6 +64,11 @@ Decisions worth a look:
 - **Thousands of models as numbers.** Make, model and generation become smoothed price levels,
   computed out of fold so that a car never sees its own price
   ([encoder.py](src/carworth/model/encoder.py)).
+- **Reading ads without keeping them.** CarScope UA publishes descriptions only as hashed word stems,
+  with no numbers or order. A ridge regression learns what each word adds to the price that the form
+  fields cannot explain, and its out-of-fold score becomes one more input of the trees
+  ([text.py](src/carworth/model/text.py)). It costs the browser 64 KB, and the site can show which
+  words moved the price. A pasted text stays on the device.
 - **An honest range.** The 10% and 90% quantile models are calibrated on separate cars so that the
   range holds about 80% of prices ([training.py](src/carworth/model/training.py)).
 - **LightGBM without a server.** Trees are exported to 1.35 MB of typed arrays

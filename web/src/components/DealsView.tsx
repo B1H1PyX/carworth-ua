@@ -66,7 +66,8 @@ function DealCard({ deal, onCheck }: { deal: Deal; onCheck: (car: CarInput, aski
     deal.fuel && label('fuel', deal.fuel) + (deal.engine ? `, ${deal.engine} ${t.litres}` : ''),
     deal.gearbox && label('gearbox', deal.gearbox),
   ].filter(Boolean)
-  const { key, year, km, fuel, engine, gearbox, body } = deal
+  const { key, year, km, fuel, engine, power, gearbox, body, region: oblast } = deal
+  const text = deal.text && { score: deal.text[0], words: deal.text[1] }
   return (
     <li className="card car">
       <a href={deal.url} target="_blank" rel="noopener noreferrer nofollow" className="car-link">
@@ -82,7 +83,7 @@ function DealCard({ deal, onCheck }: { deal: Deal; onCheck: (car: CarInput, aski
           <p className="small muted">{[deal.city && place(deal.city), deal.region && `${region(deal.region)} ${t.oblast}`].filter(Boolean).join(', ')}</p>
         </div>
       </a>
-      <button type="button" className="link" onClick={() => onCheck({ key, year, km, fuel, engine, gearbox, body, region: deal.region, damaged: false }, String(deal.price))}>{t.check}</button>
+      <button type="button" className="link" onClick={() => onCheck({ key, year, km, fuel, engine, power, gearbox, body, region: oblast, damaged: false, notRunning: false, text }, String(deal.price))}>{t.check}</button>
     </li>
   )
 }
